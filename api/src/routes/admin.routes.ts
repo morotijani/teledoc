@@ -282,6 +282,73 @@ router.post('/specialties', async (req: Request, res: Response) => {
 });
 
 /**
+ * Update a Medical Specialty (Admin)
+ */
+router.put('/specialties/:id', async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const { name, description, isActive } = req.body;
+
+    const existingSpecialty = await prisma.specialty.findUnique({ where: { id } });
+    if (!existingSpecialty) {
+      res.status(404).json({ success: false, message: 'Specialty not found.' });
+      return;
+    }
+
+    const cleanName = name !== undefined ? String(name).trim() : existingSpecialty.name;
+    if (!cleanName) {
+      res.status(400).json({ success: false, message: 'Specialty name cannot be empty.' });
+      return;
+    }
+
+    if (cleanName.toLowerCase() !== existingSpecialty.name.toLowerCase()) {
+      const duplicate = await prisma.specialty.findFirst({
+        where: {
+          id: { not: id },
+          name: { equals: cleanName, mode: 'insensitive' },
+        },
+      });
+      if (duplicate) {
+        res.status(409).json({ success: false, message: 'Another specialty with this name already exists.' });
+        return;
+      }
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const spec = await tx.specialty.update({
+        where: { id },
+        data: {
+          name: cleanName,
+          ...(description !== undefined
+            ? { description: String(description).trim() || null }
+            : {}),
+          ...(typeof isActive === 'boolean' ? { isActive } : {}),
+        },
+      });
+
+      // Keep existing doctor profiles synced if specialty was renamed
+      if (cleanName !== existingSpecialty.name) {
+        await tx.doctorProfile.updateMany({
+          where: { specialty: existingSpecialty.name },
+          data: { specialty: cleanName },
+        });
+      }
+
+      return spec;
+    });
+
+    res.json({
+      success: true,
+      message: `Specialty "${updated.name}" updated successfully.`,
+      specialty: updated,
+    });
+  } catch (error) {
+    console.error('[Admin Update Specialty Error]', error);
+    res.status(500).json({ success: false, message: 'Failed to update specialty.' });
+  }
+});
+
+/**
  * Delete a Medical Specialty (Admin)
  */
 router.delete('/specialties/:id', async (req: Request, res: Response) => {
