@@ -53,6 +53,11 @@ export function setupSocketServer(httpServer: HttpServer): SocketIOServer {
   io.on('connection', (socket: AuthenticatedSocket) => {
     console.log(`[Socket.io] User connected: ${socket.user?.fullName} (${socket.user?.id})`);
 
+    // Join personal room for real-time unread badge updates
+    if (socket.user?.id) {
+      socket.join(`user:${socket.user.id}`);
+    }
+
     // Join appointment consultation room
     socket.on('join_consultation', async ({ appointmentId }: { appointmentId: string }) => {
       if (!appointmentId || !socket.user) return;
@@ -131,6 +136,12 @@ export function setupSocketServer(httpServer: HttpServer): SocketIOServer {
 
           const roomName = `appointment:${appointmentId}`;
           io.to(roomName).emit('new_message', chatMessage);
+
+          const recipientId =
+            appointment.patientId === socket.user.id
+              ? appointment.doctorId
+              : appointment.patientId;
+          io.to(`user:${recipientId}`).emit('unread_update', { appointmentId });
         } catch (error) {
           console.error('[Socket.io] Failed to save chat message:', error);
           socket.emit('error_message', { message: 'Failed to deliver message' });
@@ -173,6 +184,7 @@ export function setupSocketServer(httpServer: HttpServer): SocketIOServer {
             readerId: socket.user.id,
             readAt: readAt.toISOString(),
           });
+          io.to(`user:${socket.user.id}`).emit('unread_update', { appointmentId });
         }
       } catch (error) {
         console.error('[Socket.io] Failed to mark messages read:', error);
@@ -192,6 +204,61 @@ export function setupSocketServer(httpServer: HttpServer): SocketIOServer {
       if (!socket.user) return;
       socket.to(`appointment:${appointmentId}`).emit('user_stopped_typing', {
         userId: socket.user.id,
+      });
+    });
+
+    // WebRTC peer-to-peer live video & audio signaling
+    socket.on('webrtc_join', ({ appointmentId }: { appointmentId: string }) => {
+      if (!socket.user || !appointmentId) return;
+      const roomName = `appointment:${appointmentId}`;
+      socket.join(roomName);
+      socket.to(roomName).emit('webrtc_peer_ready', {
+        userId: socket.user.id,
+        fullName: socket.user.fullName,
+        role: socket.user.role,
+      });
+    });
+
+    socket.on(
+      'webrtc_offer',
+      ({ appointmentId, sdp }: { appointmentId: string; sdp: any }) => {
+        if (!socket.user || !appointmentId || !sdp) return;
+        socket.to(`appointment:${appointmentId}`).emit('webrtc_offer', {
+          fromUserId: socket.user.id,
+          fromName: socket.user.fullName,
+          sdp,
+        });
+      }
+    );
+
+    socket.on(
+      'webrtc_answer',
+      ({ appointmentId, sdp }: { appointmentId: string; sdp: any }) => {
+        if (!socket.user || !appointmentId || !sdp) return;
+        socket.to(`appointment:${appointmentId}`).emit('webrtc_answer', {
+          fromUserId: socket.user.id,
+          fromName: socket.user.fullName,
+          sdp,
+        });
+      }
+    );
+
+    socket.on(
+      'webrtc_ice_candidate',
+      ({ appointmentId, candidate }: { appointmentId: string; candidate: any }) => {
+        if (!socket.user || !appointmentId || !candidate) return;
+        socket.to(`appointment:${appointmentId}`).emit('webrtc_ice_candidate', {
+          fromUserId: socket.user.id,
+          candidate,
+        });
+      }
+    );
+
+    socket.on('webrtc_leave', ({ appointmentId }: { appointmentId: string }) => {
+      if (!socket.user || !appointmentId) return;
+      socket.to(`appointment:${appointmentId}`).emit('webrtc_peer_left', {
+        userId: socket.user.id,
+        fullName: socket.user.fullName,
       });
     });
 

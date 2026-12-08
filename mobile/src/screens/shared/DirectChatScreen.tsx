@@ -249,7 +249,7 @@ export default function DirectChatScreen({ route, navigation }: any) {
             </Text>
             <View style={styles.statusRow}>
               <View style={[styles.statusDot, isConnected && styles.statusDotOnline]} />
-              <Text style={styles.headerStatus}>
+              <Text style={[styles.headerStatus, typingUser && styles.headerStatusTyping]}>
                 {typingUser
                   ? `${typingUser} is typing...`
                   : isConnected
@@ -402,6 +402,14 @@ export default function DirectChatScreen({ route, navigation }: any) {
           />
         )}
 
+        {/* Live Typing Banner */}
+        {typingUser && (
+          <View style={styles.typingBanner}>
+            <MaterialIcons name="more-horiz" size={16} color={COLORS.primary} />
+            <Text style={styles.typingBannerText}>{typingUser} is typing...</Text>
+          </View>
+        )}
+
         {/* Pending Attachment Preview Bar */}
         {pendingAttachment && (
           <View style={styles.pendingBar}>
@@ -519,6 +527,25 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: FONTS.medium,
     color: COLORS.textMuted,
+  },
+  headerStatusTyping: {
+    color: COLORS.primary,
+    fontFamily: FONTS.bold,
+  },
+  typingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    backgroundColor: COLORS.primarySoft,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.primaryLight,
+  },
+  typingBannerText: {
+    fontSize: 12,
+    fontFamily: FONTS.semiBold,
+    color: COLORS.primaryDark,
   },
   videoShortcutBtn: {
     width: 40,

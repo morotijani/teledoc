@@ -355,7 +355,7 @@ router.post(
 );
 
 /**
- * Doctor: Appointment Dashboard (Upcoming, Ongoing, Past)
+ * Doctor: Appointment Dashboard (Upcoming, Ongoing, Past) + KPIs
  */
 router.get(
   '/my/appointments',
@@ -366,36 +366,90 @@ router.get(
       const doctorId = req.user!.id;
       const { status } = req.query;
 
-      const appointments = await prisma.appointment.findMany({
-        where: {
-          doctorId,
-          ...(status ? { status: status as AppointmentStatus } : {}),
-        },
-        include: {
-          patient: {
-            select: {
-              id: true,
-              fullName: true,
-              phoneNumber: true,
-              email: true,
-              avatarUrl: true,
+      const [appointments, allAppointments, doctorProfile, reviewAgg] = await Promise.all([
+        prisma.appointment.findMany({
+          where: {
+            doctorId,
+            ...(status ? { status: status as AppointmentStatus } : {}),
+          },
+          include: {
+            patient: {
+              select: {
+                id: true,
+                fullName: true,
+                phoneNumber: true,
+                email: true,
+                avatarUrl: true,
+                patientProfile: true,
+              },
+            },
+            consultation: {
+              include: {
+                prescriptions: true,
+              },
             },
           },
-          consultation: {
-            include: {
-              prescriptions: true,
-            },
+          orderBy: { scheduledStart: 'desc' },
+        }),
+        prisma.appointment.findMany({
+          where: { doctorId },
+          select: {
+            id: true,
+            patientId: true,
+            status: true,
+            scheduledStart: true,
           },
-        },
-        orderBy: { scheduledStart: 'asc' },
-      });
+        }),
+        prisma.doctorProfile.findUnique({
+          where: { userId: doctorId },
+          select: { consultationFee: true },
+        }),
+        prisma.doctorReview.aggregate({
+          where: { doctorId },
+          _avg: { rating: true },
+          _count: { id: true },
+        }),
+      ]);
+
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      const todayEnd = new Date(todayStart);
+      todayEnd.setDate(todayEnd.getDate() + 1);
+
+      const todaysVisits = allAppointments.filter((a) => {
+        const start = new Date(a.scheduledStart);
+        return (
+          start >= todayStart &&
+          start < todayEnd &&
+          a.status !== AppointmentStatus.CANCELLED &&
+          a.status !== AppointmentStatus.NO_SHOW
+        );
+      }).length;
+
+      const completedCount = allAppointments.filter(
+        (a) => a.status === AppointmentStatus.COMPLETED
+      ).length;
+
+      const totalPatients = new Set(allAppointments.map((a) => a.patientId)).size;
+      const consultationFee = Number(doctorProfile?.consultationFee || 0);
+      const earningsGhs = Number((completedCount * consultationFee).toFixed(2));
 
       res.json({
         success: true,
         count: appointments.length,
         appointments,
+        stats: {
+          todaysVisits,
+          completedCount,
+          totalPatients,
+          consultationFee,
+          earningsGhs,
+          averageRating: Number((reviewAgg._avg.rating || 0).toFixed(1)),
+          reviewCount: reviewAgg._count.id,
+        },
       });
     } catch (error) {
+      console.error('[Doctor Appointments Error]', error);
       res.status(500).json({ success: false, message: 'Failed to fetch appointments.' });
     }
   }
@@ -423,6 +477,7 @@ router.get(
               phoneNumber: true,
               email: true,
               avatarUrl: true,
+              patientProfile: true,
               medicalRecords: {
                 orderBy: { createdAt: 'desc' },
                 take: 5,
@@ -432,13 +487,21 @@ router.get(
                 orderBy: { createdAt: 'desc' },
                 take: 5,
               },
+              _count: {
+                select: {
+                  patientAppointments: { where: { doctorId } },
+                },
+              },
             },
           },
         },
         distinct: ['patientId'],
       });
 
-      const patients = appointments.map((a) => a.patient);
+      const patients = appointments.map((a) => ({
+        ...a.patient,
+        visitCount: a.patient._count?.patientAppointments || 1,
+      }));
 
       res.json({
         success: true,
@@ -446,13 +509,107 @@ router.get(
         patients,
       });
     } catch (error) {
+      console.error('[Doctor Patients Error]', error);
       res.status(500).json({ success: false, message: 'Failed to fetch doctor patients.' });
     }
   }
 );
 
 /**
- * Doctor: List All Patient Chat Threads (Inbox)
+ * Doctor: Unified Patient Clinical Timeline (EHR View)
+ */
+router.get(
+  '/my/patients/:patientId/ehr',
+  authenticateToken,
+  requireRole([UserRole.DOCTOR]),
+  async (req: Request, res: Response) => {
+    try {
+      const doctorId = req.user!.id;
+      const patientId = String(req.params.patientId);
+
+      // Verify doctor has a care relationship with this patient
+      const hasRelationship = await prisma.appointment.findFirst({
+        where: { doctorId, patientId },
+        select: { id: true },
+      });
+
+      if (!hasRelationship) {
+        res.status(403).json({
+          success: false,
+          message: 'You can only access EHR timelines for your own patients.',
+        });
+        return;
+      }
+
+      const [patient, appointments, prescriptions, medicalRecords] = await Promise.all([
+        prisma.user.findUnique({
+          where: { id: patientId },
+          select: {
+            id: true,
+            fullName: true,
+            phoneNumber: true,
+            email: true,
+            avatarUrl: true,
+            createdAt: true,
+            patientProfile: true,
+          },
+        }),
+        prisma.appointment.findMany({
+          where: { patientId, doctorId },
+          include: {
+            consultation: {
+              include: {
+                prescriptions: true,
+              },
+            },
+          },
+          orderBy: { scheduledStart: 'desc' },
+        }),
+        prisma.prescription.findMany({
+          where: { patientId },
+          include: {
+            doctor: {
+              select: {
+                id: true,
+                fullName: true,
+                doctorProfile: { select: { specialty: true, licenseNumber: true } },
+              },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        }),
+        prisma.medicalRecord.findMany({
+          where: { patientId },
+          include: {
+            uploadedBy: { select: { id: true, fullName: true, role: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+        }),
+      ]);
+
+      if (!patient) {
+        res.status(404).json({ success: false, message: 'Patient not found.' });
+        return;
+      }
+
+      res.json({
+        success: true,
+        ehr: {
+          patient,
+          appointments,
+          prescriptions,
+          medicalRecords,
+        },
+      });
+    } catch (error) {
+      console.error('[Patient EHR Error]', error);
+      res.status(500).json({ success: false, message: 'Failed to load patient clinical timeline.' });
+    }
+  }
+);
+
+/**
+ * Doctor: List All Patient Chat Threads (Inbox with Unread Badges)
  */
 router.get(
   '/my/chats',
@@ -462,30 +619,44 @@ router.get(
     try {
       const doctorId = req.user!.id;
 
-      const appointments = await prisma.appointment.findMany({
-        where: { doctorId },
-        include: {
-          patient: {
-            select: {
-              id: true,
-              fullName: true,
-              phoneNumber: true,
-              avatarUrl: true,
+      const [appointments, unreadGroups] = await Promise.all([
+        prisma.appointment.findMany({
+          where: { doctorId },
+          include: {
+            patient: {
+              select: {
+                id: true,
+                fullName: true,
+                phoneNumber: true,
+                avatarUrl: true,
+              },
+            },
+            chatMessages: {
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+              include: {
+                sender: { select: { id: true, fullName: true, role: true } },
+              },
+            },
+            _count: {
+              select: { chatMessages: true },
             },
           },
-          chatMessages: {
-            orderBy: { createdAt: 'desc' },
-            take: 1,
-            include: {
-              sender: { select: { id: true, fullName: true, role: true } },
-            },
+          orderBy: { updatedAt: 'desc' },
+        }),
+        prisma.chatMessage.groupBy({
+          by: ['appointmentId'],
+          where: {
+            appointment: { doctorId },
+            senderId: { not: doctorId },
+            readAt: null,
           },
-          _count: {
-            select: { chatMessages: true },
-          },
-        },
-        orderBy: { updatedAt: 'desc' },
-      });
+          _count: { id: true },
+        }),
+      ]);
+
+      const unreadMap = new Map<string, number>();
+      unreadGroups.forEach((g) => unreadMap.set(g.appointmentId, g._count.id));
 
       // Deduplicate by patientId, keeping the most recent appointment/thread per patient
       const seenPatients = new Set<string>();
@@ -501,6 +672,7 @@ router.get(
           patient: appt.patient,
           lastMessage: appt.chatMessages[0] || null,
           messageCount: appt._count.chatMessages,
+          unreadCount: unreadMap.get(appt.id) || 0,
         });
       }
 
@@ -515,9 +687,12 @@ router.get(
         return timeB - timeA;
       });
 
+      const totalUnread = threads.reduce((sum, t) => sum + t.unreadCount, 0);
+
       res.json({
         success: true,
         count: threads.length,
+        totalUnread,
         threads,
       });
     } catch (error) {

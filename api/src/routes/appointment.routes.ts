@@ -391,7 +391,13 @@ router.patch('/:id/reschedule', authenticateToken, async (req: Request, res: Res
       return;
     }
 
-    const appointment = await prisma.appointment.findUnique({ where: { id } });
+    const appointment = await prisma.appointment.findUnique({
+      where: { id },
+      include: {
+        patient: { select: { fullName: true, fcmToken: true } },
+        doctor: { select: { fullName: true, fcmToken: true } },
+      },
+    });
     if (!appointment) {
       res.status(404).json({ success: false, message: 'Appointment not found.' });
       return;
@@ -456,6 +462,17 @@ router.patch('/:id/reschedule', authenticateToken, async (req: Request, res: Res
       },
     });
 
+    const isDoctorActor = req.user!.id === appointment.doctorId;
+    const recipientToken = isDoctorActor ? appointment.patient.fcmToken : appointment.doctor.fcmToken;
+    if (recipientToken) {
+      await sendPushNotification(
+        recipientToken,
+        'Appointment Rescheduled',
+        `${req.user!.fullName} moved your consultation to ${scheduledStart.toLocaleString()}.`,
+        { appointmentId: id }
+      );
+    }
+
     res.json({
       success: true,
       message: 'Appointment rescheduled successfully.',
@@ -468,7 +485,57 @@ router.patch('/:id/reschedule', authenticateToken, async (req: Request, res: Res
 });
 
 /**
- * Cancel Appointment
+ * Doctor: Mark Appointment as No-Show (Frees time slot & notifies patient)
+ */
+router.patch('/:id/no-show', authenticateToken, async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id);
+
+    const appointment = await prisma.appointment.findUnique({
+      where: { id },
+      include: {
+        patient: { select: { fullName: true, fcmToken: true } },
+        doctor: { select: { fullName: true } },
+      },
+    });
+
+    if (!appointment) {
+      res.status(404).json({ success: false, message: 'Appointment not found.' });
+      return;
+    }
+
+    if (appointment.doctorId !== req.user!.id && req.user!.role !== UserRole.ADMIN) {
+      res.status(403).json({ success: false, message: 'Only the assigned doctor can mark a no-show.' });
+      return;
+    }
+
+    const updated = await prisma.appointment.update({
+      where: { id },
+      data: { status: AppointmentStatus.NO_SHOW },
+    });
+
+    if (appointment.patient.fcmToken) {
+      await sendPushNotification(
+        appointment.patient.fcmToken,
+        'Missed Consultation (No-Show)',
+        `${appointment.doctor.fullName} marked your scheduled visit as a no-show. You can book a new slot anytime.`,
+        { appointmentId: id }
+      );
+    }
+
+    res.json({
+      success: true,
+      message: 'Appointment marked as no-show and time slot released.',
+      appointment: updated,
+    });
+  } catch (error) {
+    console.error('[No-Show Appointment Error]', error);
+    res.status(500).json({ success: false, message: 'Failed to mark appointment as no-show.' });
+  }
+});
+
+/**
+ * Cancel Appointment (Frees time slot & notifies the other participant)
  */
 router.patch('/:id/cancel', authenticateToken, async (req: Request, res: Response) => {
   try {
@@ -476,6 +543,10 @@ router.patch('/:id/cancel', authenticateToken, async (req: Request, res: Respons
 
     const appointment = await prisma.appointment.findUnique({
       where: { id },
+      include: {
+        patient: { select: { fullName: true, fcmToken: true } },
+        doctor: { select: { fullName: true, fcmToken: true } },
+      },
     });
 
     if (!appointment) {
@@ -493,9 +564,22 @@ router.patch('/:id/cancel', authenticateToken, async (req: Request, res: Respons
       data: { status: AppointmentStatus.CANCELLED },
     });
 
+    const isDoctorActor = req.user!.id === appointment.doctorId;
+    const recipientToken = isDoctorActor ? appointment.patient.fcmToken : appointment.doctor.fcmToken;
+    if (recipientToken) {
+      await sendPushNotification(
+        recipientToken,
+        'Appointment Cancelled',
+        `${req.user!.fullName} cancelled the consultation scheduled for ${new Date(
+          appointment.scheduledStart
+        ).toLocaleString()}.`,
+        { appointmentId: id }
+      );
+    }
+
     res.json({
       success: true,
-      message: 'Appointment cancelled.',
+      message: 'Appointment cancelled and time slot freed.',
       appointment: updated,
     });
   } catch (error) {

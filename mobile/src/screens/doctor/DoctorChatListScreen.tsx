@@ -17,6 +17,7 @@ import { COLORS, FONTS, RADIUS, SHADOWS } from '../../theme/theme';
 
 export default function DoctorChatListScreen({ navigation }: any) {
   const [threads, setThreads] = useState<any[]>([]);
+  const [totalUnread, setTotalUnread] = useState(0);
   const [search, setSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -33,6 +34,7 @@ export default function DoctorChatListScreen({ navigation }: any) {
     try {
       const res = await apiClient.get('/doctors/my/chats');
       setThreads(res.data.threads || []);
+      setTotalUnread(res.data.totalUnread || 0);
     } catch (err) {
       console.error('Failed to load chat threads:', err);
     } finally {
@@ -62,9 +64,11 @@ export default function DoctorChatListScreen({ navigation }: any) {
 
   const renderThread = ({ item }: { item: any }) => {
     const lastMsg = item.lastMessage;
+    const unread = item.unreadCount || 0;
+
     return (
       <TouchableOpacity
-        style={styles.threadCard}
+        style={[styles.threadCard, unread > 0 && styles.threadCardUnread]}
         activeOpacity={0.85}
         onPress={() =>
           navigation.navigate('DirectChat', {
@@ -84,16 +88,26 @@ export default function DoctorChatListScreen({ navigation }: any) {
             <Text style={styles.patientName} numberOfLines={1}>
               {item.patient.fullName}
             </Text>
-            <Text style={styles.timeLabel}>
+            <Text style={[styles.timeLabel, unread > 0 && styles.timeLabelUnread]}>
               {formatTimestamp(lastMsg ? lastMsg.createdAt : item.scheduledStart)}
             </Text>
           </View>
 
-          <Text style={styles.previewText} numberOfLines={1}>
-            {lastMsg
-              ? `${lastMsg.sender?.role === 'DOCTOR' ? 'You: ' : ''}${lastMsg.message}`
-              : 'Tap to start a clinical conversation'}
-          </Text>
+          <View style={styles.previewRow}>
+            <Text
+              style={[styles.previewText, unread > 0 && styles.previewTextUnread]}
+              numberOfLines={1}
+            >
+              {lastMsg
+                ? `${lastMsg.sender?.role === 'DOCTOR' ? 'You: ' : ''}${lastMsg.message}`
+                : 'Tap to start a clinical conversation'}
+            </Text>
+            {unread > 0 && (
+              <View style={styles.unreadBadge}>
+                <Text style={styles.unreadBadgeText}>{unread > 99 ? '99+' : unread}</Text>
+              </View>
+            )}
+          </View>
 
           <View style={styles.threadFooterRow}>
             <View style={styles.statusChip}>
@@ -117,7 +131,14 @@ export default function DoctorChatListScreen({ navigation }: any) {
       <View style={styles.container}>
         {/* Header */}
         <View style={styles.topHeader}>
-          <Text style={styles.screenTitle}>Patient Messages</Text>
+          <View style={styles.titleRow}>
+            <Text style={styles.screenTitle}>Patient Messages</Text>
+            {totalUnread > 0 && (
+              <View style={styles.headerUnreadPill}>
+                <Text style={styles.headerUnreadText}>{totalUnread} unread</Text>
+              </View>
+            )}
+          </View>
           <Text style={styles.screenSub}>
             Tap any patient below to view history or send follow-up advice.
           </Text>
@@ -197,11 +218,27 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   screenTitle: {
     fontSize: 21,
     fontFamily: FONTS.extraBold,
     color: COLORS.text,
     letterSpacing: -0.4,
+  },
+  headerUnreadPill: {
+    backgroundColor: COLORS.dangerSoft,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  headerUnreadText: {
+    fontSize: 11,
+    fontFamily: FONTS.bold,
+    color: COLORS.danger,
   },
   screenSub: {
     fontSize: 12,
@@ -242,18 +279,9 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     ...SHADOWS.card,
   },
-  avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: COLORS.primarySoft,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  avatarText: {
-    fontSize: 19,
-    fontFamily: FONTS.bold,
-    color: COLORS.primary,
+  threadCardUnread: {
+    borderColor: COLORS.primaryLight,
+    backgroundColor: '#FAFFFD',
   },
   threadBody: {
     flex: 1,
@@ -275,11 +303,39 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.medium,
     color: COLORS.textSubtle,
   },
+  timeLabelUnread: {
+    color: COLORS.primaryDark,
+    fontFamily: FONTS.bold,
+  },
+  previewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 3,
+  },
   previewText: {
+    flex: 1,
     fontSize: 13,
     fontFamily: FONTS.regular,
     color: COLORS.textMuted,
-    marginTop: 3,
+  },
+  previewTextUnread: {
+    fontFamily: FONTS.bold,
+    color: COLORS.text,
+  },
+  unreadBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  unreadBadgeText: {
+    color: COLORS.white,
+    fontSize: 10,
+    fontFamily: FONTS.bold,
   },
   threadFooterRow: {
     flexDirection: 'row',

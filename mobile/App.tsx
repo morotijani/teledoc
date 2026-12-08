@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, ActivityIndicator, StyleSheet, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { MaterialIcons } from '@expo/vector-icons';
+import io from 'socket.io-client';
+import { apiClient, API_URL } from './src/api/client';
 import {
   useFonts,
   PlusJakartaSans_400Regular,
@@ -148,10 +150,57 @@ function PatientAccountStack() {
   );
 }
 
+function useUnreadMessagesCount(role: 'DOCTOR' | 'PATIENT') {
+  const { token } = useAuth();
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const fetchUnread = useCallback(async () => {
+    if (!token) return;
+    try {
+      const endpoint = role === 'DOCTOR' ? '/doctors/my/chats' : '/appointments/my/chats';
+      const res = await apiClient.get(endpoint);
+      setUnreadCount(Number(res.data?.totalUnread || 0));
+    } catch {
+      // ignore transient network errors
+    }
+  }, [role, token]);
+
+  useEffect(() => {
+    fetchUnread();
+    const interval = setInterval(fetchUnread, 20000);
+
+    let socket: ReturnType<typeof io> | null = null;
+    if (token) {
+      const socketUrl = API_URL.replace('/api/v1', '');
+      socket = io(socketUrl, {
+        auth: { token },
+        transports: ['websocket'],
+      });
+      socket.on('unread_update', () => {
+        fetchUnread();
+      });
+    }
+
+    return () => {
+      clearInterval(interval);
+      if (socket) socket.disconnect();
+    };
+  }, [fetchUnread, token]);
+
+  return { unreadCount, refreshUnread: fetchUnread };
+}
+
 function PatientTabs() {
+  const { unreadCount, refreshUnread } = useUnreadMessagesCount('PATIENT');
+
   return (
     <Tab.Navigator
       id="PatientTabs"
+      screenListeners={{
+        state: () => {
+          refreshUnread();
+        },
+      }}
       screenOptions={({ route }) => ({
         tabBarActiveTintColor: COLORS.primary,
         tabBarInactiveTintColor: COLORS.textSubtle,
@@ -184,7 +233,20 @@ function PatientTabs() {
     >
       <Tab.Screen name="Find Doctors" component={PatientHomeStack} options={{ tabBarLabel: 'Doctors' }} />
       <Tab.Screen name="Schedule" component={PatientAppointmentsStack} options={{ tabBarLabel: 'Visits' }} />
-      <Tab.Screen name="Messages" component={PatientMessagesStack} options={{ tabBarLabel: 'Messages' }} />
+      <Tab.Screen
+        name="Messages"
+        component={PatientMessagesStack}
+        options={{
+          tabBarLabel: 'Messages',
+          tabBarBadge: unreadCount > 0 ? (unreadCount > 99 ? '99+' : unreadCount) : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: COLORS.danger,
+            color: COLORS.white,
+            fontFamily: FONTS.bold,
+            fontSize: 10,
+          },
+        }}
+      />
       <Tab.Screen
         name="Prescriptions"
         component={PrescriptionsScreen}
@@ -275,9 +337,16 @@ function DoctorMessagesStack() {
 }
 
 function DoctorTabs() {
+  const { unreadCount, refreshUnread } = useUnreadMessagesCount('DOCTOR');
+
   return (
     <Tab.Navigator
       id="DoctorTabs"
+      screenListeners={{
+        state: () => {
+          refreshUnread();
+        },
+      }}
       screenOptions={({ route }) => ({
         tabBarActiveTintColor: COLORS.primary,
         tabBarInactiveTintColor: COLORS.textSubtle,
@@ -309,7 +378,20 @@ function DoctorTabs() {
     >
       <Tab.Screen name="Home" component={DoctorHomeStack} options={{ tabBarLabel: 'Dashboard' }} />
       <Tab.Screen name="Patients" component={DoctorPatientsStack} options={{ tabBarLabel: 'Patients' }} />
-      <Tab.Screen name="Messages" component={DoctorMessagesStack} options={{ tabBarLabel: 'Messages' }} />
+      <Tab.Screen
+        name="Messages"
+        component={DoctorMessagesStack}
+        options={{
+          tabBarLabel: 'Messages',
+          tabBarBadge: unreadCount > 0 ? (unreadCount > 99 ? '99+' : unreadCount) : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: COLORS.danger,
+            color: COLORS.white,
+            fontFamily: FONTS.bold,
+            fontSize: 10,
+          },
+        }}
+      />
       <Tab.Screen
         name="Hours"
         component={DoctorScheduleScreen}
