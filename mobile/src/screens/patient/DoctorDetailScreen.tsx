@@ -87,12 +87,7 @@ export default function DoctorDetailScreen({ route, navigation }: any) {
           <Text style={styles.doctorName}>{doctor.user.fullName}</Text>
           <MaterialIcons name="verified" size={18} color={COLORS.primary} />
         </View>
-        <Text style={styles.specialty}>{doctor.specialty}</Text>
-
-        <View style={styles.hospitalRow}>
-          <MaterialIcons name="local-hospital" size={14} color={COLORS.textMuted} />
-          <Text style={styles.hospital}>{doctor.hospitalAffiliation || 'Accra Medical Center'}</Text>
-        </View>
+        <Text style={[styles.specialty, { marginBottom: 14 }]}>{doctor.specialty}</Text>
 
         <TouchableOpacity style={styles.callDoctorBtn} onPress={handleCallDoctor} activeOpacity={0.85}>
           <MaterialIcons name="call" size={17} color={COLORS.white} />

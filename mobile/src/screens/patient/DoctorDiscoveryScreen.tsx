@@ -92,13 +92,6 @@ export default function DoctorDiscoveryScreen({ navigation }: any) {
           <Text style={styles.doctorSpecialty}>{item.specialty}</Text>
 
           <View style={styles.metaInline}>
-            <MaterialIcons name="local-hospital" size={13} color={COLORS.textSubtle} />
-            <Text style={styles.hospitalText} numberOfLines={1}>
-              {item.hospitalAffiliation || 'Private Practice'}
-            </Text>
-          </View>
-
-          <View style={styles.metaInline}>
             <MaterialIcons name="work-outline" size={13} color={COLORS.textSubtle} />
             <Text style={styles.experienceText}>
               {item.yearsOfExperience} yrs clinical experience
@@ -172,7 +165,7 @@ export default function DoctorDiscoveryScreen({ navigation }: any) {
             <MaterialIcons name="search" size={20} color={COLORS.textSubtle} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search doctors, specialties, hospitals..."
+              placeholder="Search doctors or specialties..."
               placeholderTextColor={COLORS.textSubtle}
               value={search}
               onChangeText={setSearch}

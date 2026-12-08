@@ -171,7 +171,7 @@ router.get('/my', authenticateToken, async (req: Request, res: Response) => {
             phoneNumber: true,
             avatarUrl: true,
             doctorProfile: {
-              select: { specialty: true, hospitalAffiliation: true },
+              select: { specialty: true },
             },
           },
         },
@@ -250,15 +250,28 @@ router.get('/:id', authenticateToken, async (req: Request, res: Response) => {
       return;
     }
 
-    // Strip confidential doctorNotes if requested by a patient
+    // Strip confidential doctorNotes and doctor's hospitalAffiliation if requested by a patient
     const sanitizedAppointment =
-      req.user!.role === UserRole.PATIENT && appointment.consultation
+      req.user!.role === UserRole.PATIENT
         ? {
             ...appointment,
-            consultation: {
-              ...appointment.consultation,
-              doctorNotes: undefined,
-            },
+            doctor: appointment.doctor
+              ? {
+                  ...appointment.doctor,
+                  doctorProfile: appointment.doctor.doctorProfile
+                    ? {
+                        ...appointment.doctor.doctorProfile,
+                        hospitalAffiliation: undefined,
+                      }
+                    : null,
+                }
+              : appointment.doctor,
+            consultation: appointment.consultation
+              ? {
+                  ...appointment.consultation,
+                  doctorNotes: undefined,
+                }
+              : appointment.consultation,
           }
         : appointment;
 

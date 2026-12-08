@@ -424,7 +424,24 @@ router.get('/:appointmentId', authenticateToken, async (req: Request, res: Respo
 
     const sanitizedConsultation =
       req.user!.role === UserRole.PATIENT
-        ? { ...consultation, doctorNotes: undefined }
+        ? {
+            ...consultation,
+            doctorNotes: undefined,
+            appointment: {
+              ...consultation.appointment,
+              doctor: consultation.appointment.doctor
+                ? {
+                    ...consultation.appointment.doctor,
+                    doctorProfile: consultation.appointment.doctor.doctorProfile
+                      ? {
+                          ...consultation.appointment.doctor.doctorProfile,
+                          hospitalAffiliation: undefined,
+                        }
+                      : null,
+                  }
+                : consultation.appointment.doctor,
+            },
+          }
         : consultation;
 
     res.json({

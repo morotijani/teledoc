@@ -29,11 +29,12 @@ router.get('/specialties', async (_req: Request, res: Response) => {
 });
 
 /**
- * Public Doctor Discovery: Search & Filter by name, specialty, or hospital
+ * Public Doctor Discovery: Search & Filter by name or specialty
+ * (Hospital affiliation is kept private and only visible to Admins and the Doctor themselves)
  */
 router.get('/', async (req: Request, res: Response) => {
   try {
-    const { search, specialty, hospital } = req.query;
+    const { search, specialty } = req.query;
 
     const whereClause: any = {
       verificationStatus: DoctorStatus.APPROVED,
@@ -43,14 +44,9 @@ router.get('/', async (req: Request, res: Response) => {
       whereClause.specialty = { contains: String(specialty), mode: 'insensitive' };
     }
 
-    if (hospital) {
-      whereClause.hospitalAffiliation = { contains: String(hospital), mode: 'insensitive' };
-    }
-
     if (search) {
       whereClause.OR = [
         { specialty: { contains: String(search), mode: 'insensitive' } },
-        { hospitalAffiliation: { contains: String(search), mode: 'insensitive' } },
         { user: { fullName: { contains: String(search), mode: 'insensitive' } } },
       ];
     }
@@ -71,10 +67,12 @@ router.get('/', async (req: Request, res: Response) => {
       orderBy: { yearsOfExperience: 'desc' },
     });
 
+    const publicDoctors = doctors.map(({ hospitalAffiliation: _hidden, ...rest }) => rest);
+
     res.json({
       success: true,
-      count: doctors.length,
-      doctors,
+      count: publicDoctors.length,
+      doctors: publicDoctors,
     });
   } catch (error) {
     console.error('[Doctor Search Error]', error);
@@ -116,9 +114,11 @@ router.get('/:id', async (req: Request, res: Response) => {
       return;
     }
 
+    const { hospitalAffiliation: _hidden, ...publicDoctorProfile } = doctorProfile;
+
     res.json({
       success: true,
-      doctor: doctorProfile,
+      doctor: publicDoctorProfile,
     });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Failed to fetch doctor profile.' });
