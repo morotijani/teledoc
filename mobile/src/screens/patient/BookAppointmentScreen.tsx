@@ -66,7 +66,8 @@ interface BookedSlot {
 }
 
 export default function BookAppointmentScreen({ route, navigation }: any) {
-  const { doctor, slot } = route.params;
+  const { doctor, slot, rescheduleAppointmentId } = route.params;
+  const isRescheduling = !!rescheduleAppointmentId;
   const { subscription } = useAuth();
   const { showAlert } = useAlert();
   const [symptoms, setSymptoms] = useState('');
@@ -169,6 +170,29 @@ export default function BookAppointmentScreen({ route, navigation }: any) {
     try {
       const { start, end } = timestamps;
 
+      if (isRescheduling) {
+        const res = await apiClient.patch(`/appointments/${rescheduleAppointmentId}/reschedule`, {
+          scheduledStart: start.toISOString(),
+          scheduledEnd: end.toISOString(),
+        });
+
+        if (res.data.success) {
+          showAlert({
+            type: 'success',
+            title: 'Appointment Rescheduled',
+            message: `Your session with ${doctor.user.fullName} has been moved to ${start.toLocaleDateString()} at ${selectedWindow.start}.`,
+            actions: [
+              {
+                text: 'Done',
+                style: 'primary',
+                onPress: () => navigation.goBack(),
+              },
+            ],
+          });
+        }
+        return;
+      }
+
       const res = await apiClient.post('/appointments/book', {
         doctorId: doctor.userId || doctor.user?.id,
         scheduledStart: start.toISOString(),
@@ -205,7 +229,7 @@ export default function BookAppointmentScreen({ route, navigation }: any) {
             {
               text: 'Subscribe via MoMo',
               style: 'primary',
-              onPress: () => navigation.getParent()?.navigate('Plan & MoMo'),
+              onPress: () => navigation.navigate('SubscriptionPaywall'),
             },
           ],
         });
@@ -414,7 +438,9 @@ export default function BookAppointmentScreen({ route, navigation }: any) {
         ) : (
           <View style={styles.btnInner}>
             <MaterialIcons name="check-circle-outline" size={18} color={COLORS.white} />
-            <Text style={styles.confirmBtnText}>Confirm & Book Consultation</Text>
+            <Text style={styles.confirmBtnText}>
+              {isRescheduling ? 'Confirm New Time Slot' : 'Confirm & Book Consultation'}
+            </Text>
           </View>
         )}
       </TouchableOpacity>

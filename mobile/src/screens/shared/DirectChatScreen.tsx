@@ -62,6 +62,8 @@ export default function DirectChatScreen({ route, navigation }: any) {
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isConnected, setIsConnected] = useState(false);
+  const [typingUser, setTypingUser] = useState<string | null>(null);
+  const typingTimeoutRef = useRef<any>(null);
   const socketRef = useRef<Socket | null>(null);
   const flatListRef = useRef<FlatList>(null);
 
@@ -120,6 +122,18 @@ export default function DirectChatScreen({ route, navigation }: any) {
         }
       });
 
+      socket.on('user_typing', ({ userId, fullName }: { userId: string; fullName: string }) => {
+        if (userId !== user?.id) {
+          setTypingUser(fullName);
+        }
+      });
+
+      socket.on('user_stopped_typing', ({ userId }: { userId: string }) => {
+        if (userId !== user?.id) {
+          setTypingUser(null);
+        }
+      });
+
       socketRef.current = socket;
     } catch (err: any) {
       showAlert({
@@ -156,8 +170,19 @@ export default function DirectChatScreen({ route, navigation }: any) {
     }
   };
 
+  const handleInputChange = (val: string) => {
+    setInputMessage(val);
+    if (!socketRef.current) return;
+    socketRef.current.emit('typing_start', { appointmentId });
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      socketRef.current?.emit('typing_stop', { appointmentId });
+    }, 1500);
+  };
+
   const handleSend = async () => {
     if ((!inputMessage.trim() && !pendingAttachment) || !socketRef.current) return;
+    socketRef.current.emit('typing_stop', { appointmentId });
 
     let uploadedUrl: string | undefined;
 
@@ -225,7 +250,11 @@ export default function DirectChatScreen({ route, navigation }: any) {
             <View style={styles.statusRow}>
               <View style={[styles.statusDot, isConnected && styles.statusDotOnline]} />
               <Text style={styles.headerStatus}>
-                {isConnected ? 'Encrypted Chat Active' : 'Connecting...'}
+                {typingUser
+                  ? `${typingUser} is typing...`
+                  : isConnected
+                  ? 'Encrypted Chat Active'
+                  : 'Connecting...'}
               </Text>
             </View>
           </View>
@@ -401,7 +430,7 @@ export default function DirectChatScreen({ route, navigation }: any) {
             placeholder="Write a message..."
             placeholderTextColor={COLORS.textSubtle}
             value={inputMessage}
-            onChangeText={setInputMessage}
+            onChangeText={handleInputChange}
             onSubmitEditing={handleSend}
             multiline
           />

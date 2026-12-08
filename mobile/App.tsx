@@ -32,6 +32,7 @@ import PrescriptionsScreen from './src/screens/patient/PrescriptionsScreen';
 import LabResultsScreen from './src/screens/patient/LabResultsScreen';
 import SubscriptionPaywallScreen from './src/screens/patient/SubscriptionPaywallScreen';
 import PatientProfileScreen from './src/screens/patient/PatientProfileScreen';
+import PatientChatListScreen from './src/screens/patient/PatientChatListScreen';
 
 import DoctorDashboardScreen from './src/screens/doctor/DoctorDashboardScreen';
 import PostConsultationScreen from './src/screens/doctor/PostConsultationScreen';
@@ -79,6 +80,11 @@ function PatientHomeStack() {
         component={ConsultationRoomScreen}
         options={{ headerShown: false }}
       />
+      <Stack.Screen
+        name="SubscriptionPaywall"
+        component={SubscriptionPaywallScreen}
+        options={{ title: 'Subscription & MoMo' }}
+      />
     </Stack.Navigator>
   );
 }
@@ -90,6 +96,11 @@ function PatientAppointmentsStack() {
         name="MyAppointments"
         component={MyAppointmentsScreen}
         options={{ title: 'My Schedule' }}
+      />
+      <Stack.Screen
+        name="BookAppointment"
+        component={BookAppointmentScreen}
+        options={{ title: 'Reschedule Consultation' }}
       />
       <Stack.Screen
         name="ConsultationRoom"
@@ -105,6 +116,33 @@ function PatientAppointmentsStack() {
         name="Prescriptions"
         component={PrescriptionsScreen}
         options={{ title: 'Prescriptions' }}
+      />
+    </Stack.Navigator>
+  );
+}
+
+function PatientMessagesStack() {
+  return (
+    <Stack.Navigator id="PatientMessagesStack" screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="PatientChatList" component={PatientChatListScreen} />
+      <Stack.Screen name="DirectChat" component={DirectChatScreen} />
+      <Stack.Screen name="ConsultationRoom" component={ConsultationRoomScreen} />
+    </Stack.Navigator>
+  );
+}
+
+function PatientAccountStack() {
+  return (
+    <Stack.Navigator id="PatientAccountStack" screenOptions={sharedHeaderOptions}>
+      <Stack.Screen
+        name="PatientProfileMain"
+        component={PatientProfileScreen}
+        options={{ title: 'My Account' }}
+      />
+      <Stack.Screen
+        name="SubscriptionPaywall"
+        component={SubscriptionPaywallScreen}
+        options={{ title: 'Subscription & MoMo' }}
       />
     </Stack.Navigator>
   );
@@ -131,13 +169,13 @@ function PatientTabs() {
           marginTop: 2,
         },
         headerShown: false,
-        tabBarIcon: ({ color, size, focused }) => {
+        tabBarIcon: ({ color, focused }) => {
           let iconName: keyof typeof MaterialIcons.glyphMap = 'medical-services';
           if (route.name === 'Find Doctors') iconName = 'search';
           else if (route.name === 'Schedule') iconName = 'calendar-today';
+          else if (route.name === 'Messages') iconName = focused ? 'chat-bubble' : 'chat-bubble-outline';
           else if (route.name === 'Prescriptions') iconName = 'medication';
           else if (route.name === 'Lab Tests') iconName = 'science';
-          else if (route.name === 'Plan & MoMo') iconName = 'account-balance-wallet';
           else if (route.name === 'Profile') iconName = focused ? 'person' : 'person-outline';
 
           return <MaterialIcons name={iconName} size={22} color={color} />;
@@ -146,6 +184,7 @@ function PatientTabs() {
     >
       <Tab.Screen name="Find Doctors" component={PatientHomeStack} options={{ tabBarLabel: 'Doctors' }} />
       <Tab.Screen name="Schedule" component={PatientAppointmentsStack} options={{ tabBarLabel: 'Visits' }} />
+      <Tab.Screen name="Messages" component={PatientMessagesStack} options={{ tabBarLabel: 'Messages' }} />
       <Tab.Screen
         name="Prescriptions"
         component={PrescriptionsScreen}
@@ -166,26 +205,7 @@ function PatientTabs() {
           ...sharedHeaderOptions,
         }}
       />
-      <Tab.Screen
-        name="Plan & MoMo"
-        component={SubscriptionPaywallScreen}
-        options={{
-          tabBarLabel: 'Plan',
-          headerShown: true,
-          title: 'Subscription & Billing',
-          ...sharedHeaderOptions,
-        }}
-      />
-      <Tab.Screen
-        name="Profile"
-        component={PatientProfileScreen}
-        options={{
-          tabBarLabel: 'Account',
-          headerShown: true,
-          title: 'My Account',
-          ...sharedHeaderOptions,
-        }}
-      />
+      <Tab.Screen name="Profile" component={PatientAccountStack} options={{ tabBarLabel: 'Account' }} />
     </Tab.Navigator>
   );
 }

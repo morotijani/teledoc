@@ -31,55 +31,43 @@ import {
   Ban,
   RotateCcw,
   Lock,
+  Calendar,
+  Megaphone,
+  BarChart3,
+  Trophy,
 } from 'lucide-react';
+import {
+  DoctorProfile,
+  SpecialtyItem,
+  PatientRecord,
+  AdminAppointment,
+  PaymentTransactionItem,
+  BillingSummary,
+  AnnouncementItem,
+  AuditLogItem,
+  AdminStats,
+} from './types/admin';
+import PatientsTab from './components/admin/PatientsTab';
+import AppointmentsTab from './components/admin/AppointmentsTab';
+import BillingTab from './components/admin/BillingTab';
+import BroadcastAuditTab from './components/admin/BroadcastAuditTab';
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || 'http://localhost:5000/api/v1';
-
-interface DoctorProfile {
-  id: string;
-  userId: string;
-  specialty: string;
-  subSpecialty?: string;
-  licenseNumber: string;
-  hospitalAffiliation?: string;
-  yearsOfExperience: number;
-  bio?: string;
-  consultationFee: number;
-  verificationStatus: 'PENDING' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
-  rejectionReason?: string;
-  documentUrls: string[];
-  user: {
-    id: string;
-    fullName: string;
-    email: string;
-    phoneNumber: string;
-    avatarUrl?: string;
-    createdAt: string;
-  };
-}
-
-interface SpecialtyItem {
-  id: string;
-  name: string;
-  description?: string | null;
-  isActive: boolean;
-}
-
-interface Stats {
-  totalPatients: number;
-  activeDoctors: number;
-  pendingDoctorVerifications: number;
-  totalConsultations: number;
-  activePaidSubscriptions: number;
-  monthlySubscriptionRateGhs: number;
-}
 
 interface ToastState {
   type: 'success' | 'error';
   message: string;
 }
 
-type NavTab = 'overview' | 'pending' | 'doctors' | 'specialties';
+type NavTab =
+  | 'overview'
+  | 'pending'
+  | 'doctors'
+  | 'patients'
+  | 'appointments'
+  | 'billing'
+  | 'comms'
+  | 'specialties';
 
 export default function App() {
   const [token, setToken] = useState<string | null>(localStorage.getItem('teledoc_admin_token'));
@@ -102,7 +90,14 @@ export default function App() {
   const [pendingDoctors, setPendingDoctors] = useState<DoctorProfile[]>([]);
   const [allDoctors, setAllDoctors] = useState<DoctorProfile[]>([]);
   const [specialties, setSpecialties] = useState<SpecialtyItem[]>([]);
-  const [stats, setStats] = useState<Stats | null>(null);
+  const [patients, setPatients] = useState<PatientRecord[]>([]);
+  const [appointments, setAppointments] = useState<AdminAppointment[]>([]);
+  const [billingSummary, setBillingSummary] = useState<BillingSummary | null>(null);
+  const [transactions, setTransactions] = useState<PaymentTransactionItem[]>([]);
+  const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [isSendingBroadcast, setIsSendingBroadcast] = useState(false);
+  const [stats, setStats] = useState<AdminStats | null>(null);
 
   // Filters & Actions
   const [searchQuery, setSearchQuery] = useState('');
@@ -143,12 +138,32 @@ export default function App() {
     try {
       const config = { headers: { Authorization: `Bearer ${token}` } };
 
-      const [pendingRes, allRes, statsRes, meRes, specRes] = await Promise.all([
+      const [
+        pendingRes,
+        allRes,
+        statsRes,
+        meRes,
+        specRes,
+        patientsRes,
+        apptsRes,
+        txRes,
+        annRes,
+        logsRes,
+      ] = await Promise.all([
         axios.get(`${API_BASE}/admin/doctors/pending`, config),
         axios.get(`${API_BASE}/admin/doctors`, config),
         axios.get(`${API_BASE}/admin/stats`, config),
         axios.get(`${API_BASE}/auth/me`, config),
         axios.get(`${API_BASE}/admin/specialties`, config).catch(() => ({ data: { specialties: [] } })),
+        axios.get(`${API_BASE}/admin/patients`, config).catch(() => ({ data: { patients: [] } })),
+        axios.get(`${API_BASE}/admin/appointments`, config).catch(() => ({ data: { appointments: [] } })),
+        axios
+          .get(`${API_BASE}/admin/transactions`, config)
+          .catch(() => ({ data: { summary: null, transactions: [] } })),
+        axios
+          .get(`${API_BASE}/admin/announcements`, config)
+          .catch(() => ({ data: { announcements: [] } })),
+        axios.get(`${API_BASE}/admin/audit-logs`, config).catch(() => ({ data: { logs: [] } })),
       ]);
 
       setPendingDoctors(pendingRes.data.doctors || []);
@@ -156,6 +171,12 @@ export default function App() {
       setStats(statsRes.data.stats || null);
       setAdminUser(meRes.data.user);
       setSpecialties(specRes.data.specialties || []);
+      setPatients(patientsRes.data.patients || []);
+      setAppointments(apptsRes.data.appointments || []);
+      setBillingSummary(txRes.data.summary || null);
+      setTransactions(txRes.data.transactions || []);
+      setAnnouncements(annRes.data.announcements || []);
+      setAuditLogs(logsRes.data.logs || []);
     } catch (err: any) {
       console.error('Failed to load admin data:', err);
       if (err.response?.status === 401 || err.response?.status === 403) {
@@ -332,6 +353,84 @@ export default function App() {
       showToast('success', `Specialty "${removedName}" removed.`);
     } catch (err: any) {
       showToast('error', err.response?.data?.message || 'Failed to delete specialty.');
+    }
+  };
+
+  const handlePatientSubscription = async (
+    patient: PatientRecord,
+    action: 'EXTEND_TRIAL' | 'GRANT_ACCESS' | 'REVOKE_ACCESS',
+    days = 30
+  ) => {
+    setActionLoadingId(patient.id);
+    try {
+      const res = await axios.post(
+        `${API_BASE}/admin/patients/${patient.id}/subscription`,
+        { action, days },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      await fetchAdminData();
+      showToast('success', `${patient.fullName}: ${res.data.message}`);
+    } catch (err: any) {
+      showToast('error', err.response?.data?.message || 'Failed to update patient subscription.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleUpdateAppointmentStatus = async (
+    appointment: AdminAppointment,
+    status: 'COMPLETED' | 'CANCELLED' | 'CONFIRMED'
+  ) => {
+    setActionLoadingId(appointment.id);
+    try {
+      await axios.patch(
+        `${API_BASE}/admin/appointments/${appointment.id}/status`,
+        { status },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      await fetchAdminData();
+      showToast('success', `Session marked as ${status}.`);
+    } catch (err: any) {
+      showToast('error', err.response?.data?.message || 'Failed to update appointment.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handlePublishAnnouncement = async (payload: {
+    title: string;
+    message: string;
+    audience: 'ALL' | 'PATIENTS' | 'DOCTORS';
+    priority: 'INFO' | 'WARNING' | 'URGENT';
+  }) => {
+    setIsSendingBroadcast(true);
+    try {
+      const res = await axios.post(`${API_BASE}/admin/announcements`, payload, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      await fetchAdminData();
+      showToast(
+        'success',
+        `Broadcast published to ${payload.audience} (${res.data.notifiedCount ?? 0} push recipients).`
+      );
+    } catch (err: any) {
+      showToast('error', err.response?.data?.message || 'Failed to publish announcement.');
+    } finally {
+      setIsSendingBroadcast(false);
+    }
+  };
+
+  const handleToggleAnnouncement = async (id: string) => {
+    try {
+      await axios.patch(
+        `${API_BASE}/admin/announcements/${id}/toggle`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      await fetchAdminData();
+      showToast('success', 'Announcement status updated.');
+    } catch {
+      showToast('error', 'Failed to update announcement.');
     }
   };
 
@@ -543,7 +642,7 @@ export default function App() {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
-    section: 'MAIN' | 'CONFIG';
+    section: 'MAIN' | 'FINANCE' | 'CONFIG';
   }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard, section: 'MAIN' },
     {
@@ -554,13 +653,17 @@ export default function App() {
       section: 'MAIN',
     },
     { id: 'doctors', label: 'Doctor Registry', icon: Stethoscope, section: 'MAIN' },
+    { id: 'patients', label: 'Patients', icon: Users, section: 'MAIN' },
+    { id: 'appointments', label: 'Appointments', icon: Calendar, section: 'MAIN' },
+    { id: 'billing', label: 'Billing & MoMo', icon: CreditCard, section: 'FINANCE' },
+    { id: 'comms', label: 'Broadcast & Audit', icon: Megaphone, section: 'FINANCE' },
     { id: 'specialties', label: 'Medical Specialties', icon: Tags, section: 'CONFIG' },
   ];
 
   const pageMeta: Record<NavTab, { title: string; subtitle: string }> = {
     overview: {
       title: 'Platform Overview',
-      subtitle: 'Real-time clinical operations, clinician verification queue, and specialty coverage.',
+      subtitle: 'Real-time clinical operations, clinician verification queue, weekly volume, and top doctors.',
     },
     pending: {
       title: 'Pending Approvals',
@@ -569,6 +672,22 @@ export default function App() {
     doctors: {
       title: 'Doctor Registry',
       subtitle: 'Search, inspect, suspend, or reactivate clinicians across all regions of Ghana.',
+    },
+    patients: {
+      title: 'Patients & Subscriptions',
+      subtitle: 'Monitor registered patients, 90-day free trial countdowns, and override subscription access.',
+    },
+    appointments: {
+      title: 'Appointments Monitor',
+      subtitle: 'Track live teleconsultation sessions, filter by date/status, and resolve stuck or disputed bookings.',
+    },
+    billing: {
+      title: 'Hubtel Billing & Revenue',
+      subtitle: 'Track MTN MoMo, Telecel Cash, AT Money, and card settlements with one-click CSV accounting export.',
+    },
+    comms: {
+      title: 'Broadcast & Audit Trail',
+      subtitle: 'Send platform-wide announcements and review the immutable log of all Super Admin actions.',
     },
     specialties: {
       title: 'Medical Specialties',
@@ -633,6 +752,39 @@ export default function App() {
                         {item.badge}
                       </span>
                     )}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+
+        <div>
+          <div className="px-3 mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            Finance &amp; Governance
+          </div>
+          <div className="space-y-1">
+            {navItems
+              .filter((i) => i.section === 'FINANCE')
+              .map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-semibold transition ${
+                      active
+                        ? 'bg-teal-500/15 text-teal-300 border border-teal-500/25'
+                        : 'text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon className={`w-4 h-4 ${active ? 'text-teal-400' : 'text-slate-500'}`} />
+                      <span>{item.label}</span>
+                    </span>
                   </button>
                 );
               })}
@@ -848,16 +1000,127 @@ export default function App() {
 
                 <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-md transition">
                   <div className="flex items-center justify-between mb-3">
-                    <span className="text-xs font-bold text-slate-500">Monthly Subscriptions</span>
+                    <span className="text-xs font-bold text-slate-500">Hubtel Revenue</span>
                     <div className="w-9 h-9 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center">
                       <CreditCard className="w-4 h-4" />
                     </div>
                   </div>
                   <div className="text-3xl font-extrabold text-slate-900 tabular-nums tracking-tight">
-                    GHS {(stats?.activePaidSubscriptions ?? 0) * 10}
+                    GHS {(stats?.totalRevenueGhs ?? 0).toFixed(0)}
                   </div>
-                  <div className="text-xs text-slate-500 font-medium mt-1.5">
-                    {stats?.activePaidSubscriptions ?? 0} paid MoMo subscribers
+                  <div className="text-xs text-slate-500 font-medium mt-1.5 flex items-center justify-between">
+                    <span>{stats?.activePaidSubscriptions ?? 0} active paid plans</span>
+                    <span className="font-mono font-bold text-rose-600">
+                      {stats?.cancellationRate ?? 0}% cancel
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Weekly Consultation Volume + Top-Booked Clinicians */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* Weekly Volume Chart */}
+                <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6">
+                  <div className="flex items-center justify-between mb-5">
+                    <div>
+                      <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                        <BarChart3 className="w-4 h-4 text-teal-600" />
+                        Weekly Consultation Volume
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Scheduled sessions across the last 7 days · {stats?.completedConsultations ?? 0}{' '}
+                        completed overall
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setActiveTab('appointments')}
+                      className="text-xs font-bold text-teal-600 hover:text-teal-700"
+                    >
+                      Monitor live
+                    </button>
+                  </div>
+
+                  {(() => {
+                    const vol = stats?.weeklyVolume || [];
+                    const maxCount = Math.max(1, ...vol.map((v) => v.count));
+                    return (
+                      <div className="grid grid-cols-7 gap-3 items-end h-36 pt-3">
+                        {vol.map((day) => {
+                          const pct = day.count > 0 ? Math.max(14, Math.round((day.count / maxCount) * 100)) : 6;
+                          return (
+                            <div
+                              key={day.date}
+                              className="flex flex-col items-center h-full justify-end gap-1.5"
+                            >
+                              <span className="text-[11px] font-mono font-bold text-slate-700">
+                                {day.count}
+                              </span>
+                              <div className="w-full max-w-[38px] flex-1 flex items-end bg-slate-100 rounded-xl overflow-hidden">
+                                <div
+                                  className={`w-full rounded-t-xl transition-all duration-500 ${
+                                    day.count > 0
+                                      ? 'bg-gradient-to-t from-teal-600 to-teal-400'
+                                      : 'bg-slate-200'
+                                  }`}
+                                  style={{ height: `${pct}%` }}
+                                />
+                              </div>
+                              <span className="text-[11px] font-semibold text-slate-500">
+                                {day.label}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Top-Booked Clinicians */}
+                <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+                  <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                        <Trophy className="w-4 h-4 text-amber-500" />
+                        Top-Booked Clinicians
+                      </h2>
+                      <p className="text-xs text-slate-500">Highest consultation activity</p>
+                    </div>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {(stats?.topDoctors || []).map((doc, idx) => (
+                      <div
+                        key={doc.doctorId}
+                        className="px-6 py-3.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-6 h-6 rounded-lg bg-slate-100 text-slate-700 font-mono text-[11px] font-extrabold flex items-center justify-center flex-shrink-0">
+                            #{idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-900 truncate">
+                              {doc.fullName}
+                            </div>
+                            <div className="text-[11px] text-teal-600 font-semibold truncate">
+                              {doc.specialty}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right flex-shrink-0">
+                          <div className="text-xs font-mono font-extrabold text-slate-900">
+                            {doc.totalBookings} visits
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {doc.completed} completed
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                    {(!stats?.topDoctors || stats.topDoctors.length === 0) && (
+                      <div className="p-8 text-center text-xs text-slate-400">
+                        Consultation rankings will appear as patients book visits.
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1262,6 +1525,40 @@ export default function App() {
                 </table>
               </div>
             </div>
+          )}
+
+          {/* ================= TAB: PATIENTS ================= */}
+          {activeTab === 'patients' && (
+            <PatientsTab
+              patients={patients}
+              actionLoadingId={actionLoadingId}
+              onSubscriptionAction={handlePatientSubscription}
+            />
+          )}
+
+          {/* ================= TAB: APPOINTMENTS ================= */}
+          {activeTab === 'appointments' && (
+            <AppointmentsTab
+              appointments={appointments}
+              actionLoadingId={actionLoadingId}
+              onUpdateStatus={handleUpdateAppointmentStatus}
+            />
+          )}
+
+          {/* ================= TAB: BILLING & MOMO ================= */}
+          {activeTab === 'billing' && (
+            <BillingTab summary={billingSummary} transactions={transactions} />
+          )}
+
+          {/* ================= TAB: BROADCAST & AUDIT ================= */}
+          {activeTab === 'comms' && (
+            <BroadcastAuditTab
+              announcements={announcements}
+              auditLogs={auditLogs}
+              isSendingBroadcast={isSendingBroadcast}
+              onPublishAnnouncement={handlePublishAnnouncement}
+              onToggleAnnouncement={handleToggleAnnouncement}
+            />
           )}
 
           {/* ================= TAB 4: SPECIALTIES ================= */}

@@ -34,7 +34,7 @@ router.get('/specialties', async (_req: Request, res: Response) => {
  */
 router.get('/', async (req: Request, res: Response) => {
   try {
-    const { search, specialty } = req.query;
+    const { search, specialty, sort } = req.query;
 
     const whereClause: any = {
       verificationStatus: DoctorStatus.APPROVED,
@@ -51,23 +51,52 @@ router.get('/', async (req: Request, res: Response) => {
       ];
     }
 
-    const doctors = await prisma.doctorProfile.findMany({
-      where: whereClause,
-      include: {
-        user: {
-          select: {
-            id: true,
-            fullName: true,
-            avatarUrl: true,
-            email: true,
-            phoneNumber: true,
+    const [doctors, reviewAggs] = await Promise.all([
+      prisma.doctorProfile.findMany({
+        where: whereClause,
+        include: {
+          user: {
+            select: {
+              id: true,
+              fullName: true,
+              avatarUrl: true,
+              email: true,
+              phoneNumber: true,
+            },
           },
         },
-      },
-      orderBy: { yearsOfExperience: 'desc' },
+        orderBy: { yearsOfExperience: 'desc' },
+      }),
+      prisma.doctorReview.groupBy({
+        by: ['doctorId'],
+        _avg: { rating: true },
+        _count: { id: true },
+      }),
+    ]);
+
+    const ratingMap = new Map<string, { averageRating: number; reviewCount: number }>();
+    reviewAggs.forEach((r) => {
+      ratingMap.set(r.doctorId, {
+        averageRating: Number((r._avg.rating || 0).toFixed(1)),
+        reviewCount: r._count.id,
+      });
     });
 
-    const publicDoctors = doctors.map(({ hospitalAffiliation: _hidden, ...rest }) => rest);
+    let publicDoctors = doctors.map(({ hospitalAffiliation: _hidden, ...rest }) => {
+      const ratingStats = ratingMap.get(rest.userId) || { averageRating: 0, reviewCount: 0 };
+      return {
+        ...rest,
+        averageRating: ratingStats.averageRating,
+        reviewCount: ratingStats.reviewCount,
+      };
+    });
+
+    if (sort === 'top_rated') {
+      publicDoctors = publicDoctors.sort((a, b) => {
+        if (b.averageRating !== a.averageRating) return b.averageRating - a.averageRating;
+        return b.reviewCount - a.reviewCount;
+      });
+    }
 
     res.json({
       success: true,
@@ -77,6 +106,59 @@ router.get('/', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[Doctor Search Error]', error);
     res.status(500).json({ success: false, message: 'Failed to search doctors.' });
+  }
+});
+
+/**
+ * Patient: Submit Verified Consultation Rating & Review (1-5 Stars)
+ */
+router.post('/reviews', authenticateToken, async (req: Request, res: Response) => {
+  try {
+    const { appointmentId, rating, comment } = req.body;
+    const numericRating = Number(rating);
+
+    if (!appointmentId || !Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
+      res.status(400).json({ success: false, message: 'Valid appointmentId and rating (1-5) are required.' });
+      return;
+    }
+
+    const appointment = await prisma.appointment.findUnique({
+      where: { id: String(appointmentId) },
+    });
+
+    if (!appointment || appointment.patientId !== req.user!.id) {
+      res.status(403).json({ success: false, message: 'Unauthorized or appointment not found.' });
+      return;
+    }
+
+    if (appointment.status !== AppointmentStatus.COMPLETED) {
+      res.status(400).json({ success: false, message: 'You can only rate completed consultations.' });
+      return;
+    }
+
+    const review = await prisma.doctorReview.upsert({
+      where: { appointmentId: appointment.id },
+      create: {
+        appointmentId: appointment.id,
+        patientId: req.user!.id,
+        doctorId: appointment.doctorId,
+        rating: numericRating,
+        comment: comment ? String(comment).trim() : null,
+      },
+      update: {
+        rating: numericRating,
+        comment: comment ? String(comment).trim() : null,
+      },
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Thank you for rating your consultation!',
+      review,
+    });
+  } catch (error) {
+    console.error('[Doctor Review Error]', error);
+    res.status(500).json({ success: false, message: 'Failed to submit review.' });
   }
 });
 

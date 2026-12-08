@@ -18,7 +18,7 @@ import Avatar from '../../components/Avatar';
 import { COLORS, FONTS, RADIUS, SHADOWS } from '../../theme/theme';
 
 export default function PatientProfileScreen({ navigation }: any) {
-  const { user, subscription, logout, refreshProfile } = useAuth();
+  const { user, patientProfile, subscription, logout, refreshProfile } = useAuth();
   const { showAlert } = useAlert();
   const [stats, setStats] = useState({ appointments: 0, prescriptions: 0, records: 0 });
   const [isLoadingStats, setIsLoadingStats] = useState(true);
@@ -29,6 +29,62 @@ export default function PatientProfileScreen({ navigation }: any) {
   const [email, setEmail] = useState(user?.email || '');
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+
+  // Clinical Health Profile Modal State
+  const [medModalVisible, setMedModalVisible] = useState(false);
+  const [dateOfBirth, setDateOfBirth] = useState(patientProfile?.dateOfBirth || '');
+  const [gender, setGender] = useState(patientProfile?.gender || '');
+  const [bloodGroup, setBloodGroup] = useState(patientProfile?.bloodGroup || '');
+  const [allergies, setAllergies] = useState(patientProfile?.allergies || '');
+  const [chronicConditions, setChronicConditions] = useState(patientProfile?.chronicConditions || '');
+  const [emergencyContactName, setEmergencyContactName] = useState(
+    patientProfile?.emergencyContactName || ''
+  );
+  const [emergencyContactPhone, setEmergencyContactPhone] = useState(
+    patientProfile?.emergencyContactPhone || ''
+  );
+  const [isSavingMed, setIsSavingMed] = useState(false);
+
+  const openMedicalModal = () => {
+    setDateOfBirth(patientProfile?.dateOfBirth || '');
+    setGender(patientProfile?.gender || '');
+    setBloodGroup(patientProfile?.bloodGroup || '');
+    setAllergies(patientProfile?.allergies || '');
+    setChronicConditions(patientProfile?.chronicConditions || '');
+    setEmergencyContactName(patientProfile?.emergencyContactName || '');
+    setEmergencyContactPhone(patientProfile?.emergencyContactPhone || '');
+    setMedModalVisible(true);
+  };
+
+  const handleSaveMedicalProfile = async () => {
+    setIsSavingMed(true);
+    try {
+      await apiClient.put('/auth/medical-profile', {
+        dateOfBirth: dateOfBirth.trim(),
+        gender: gender.trim(),
+        bloodGroup: bloodGroup.trim(),
+        allergies: allergies.trim(),
+        chronicConditions: chronicConditions.trim(),
+        emergencyContactName: emergencyContactName.trim(),
+        emergencyContactPhone: emergencyContactPhone.trim(),
+      });
+      await refreshProfile();
+      setMedModalVisible(false);
+      showAlert({
+        type: 'success',
+        title: 'Health Profile Saved',
+        message: 'Your clinical details are now available to your consulting doctors.',
+      });
+    } catch (err: any) {
+      showAlert({
+        type: 'error',
+        title: 'Save Failed',
+        message: err.response?.data?.message || 'Could not save medical profile.',
+      });
+    } finally {
+      setIsSavingMed(false);
+    }
+  };
 
   const handleUploadAvatar = async () => {
     try {
@@ -226,6 +282,58 @@ export default function PatientProfileScreen({ navigation }: any) {
         </TouchableOpacity>
       </View>
 
+      {/* Clinical Health Profile Card */}
+      <View style={styles.healthCard}>
+        <View style={styles.healthHeaderRow}>
+          <View style={styles.healthTitleRow}>
+            <MaterialIcons name="medical-information" size={19} color={COLORS.primary} />
+            <Text style={styles.healthCardTitle}>Medical Profile</Text>
+          </View>
+          <TouchableOpacity style={styles.healthEditPill} onPress={openMedicalModal}>
+            <MaterialIcons name="edit" size={13} color={COLORS.primaryDark} />
+            <Text style={styles.healthEditText}>Update</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.healthGrid}>
+          <View style={styles.healthChip}>
+            <Text style={styles.healthChipLabel}>Blood Group</Text>
+            <Text style={styles.healthChipVal}>{patientProfile?.bloodGroup || 'Not set'}</Text>
+          </View>
+          <View style={styles.healthChip}>
+            <Text style={styles.healthChipLabel}>Gender</Text>
+            <Text style={styles.healthChipVal}>{patientProfile?.gender || 'Not set'}</Text>
+          </View>
+          <View style={styles.healthChip}>
+            <Text style={styles.healthChipLabel}>DOB</Text>
+            <Text style={styles.healthChipVal}>{patientProfile?.dateOfBirth || 'Not set'}</Text>
+          </View>
+        </View>
+
+        <View style={styles.healthDetailBlock}>
+          <Text style={styles.healthDetailLabel}>Allergies</Text>
+          <Text style={styles.healthDetailText}>
+            {patientProfile?.allergies || 'None recorded'}
+          </Text>
+        </View>
+
+        <View style={styles.healthDetailBlock}>
+          <Text style={styles.healthDetailLabel}>Chronic Conditions</Text>
+          <Text style={styles.healthDetailText}>
+            {patientProfile?.chronicConditions || 'None recorded'}
+          </Text>
+        </View>
+
+        <View style={styles.healthDetailBlock}>
+          <Text style={styles.healthDetailLabel}>Emergency Contact</Text>
+          <Text style={styles.healthDetailText}>
+            {patientProfile?.emergencyContactName
+              ? `${patientProfile.emergencyContactName} (${patientProfile.emergencyContactPhone || 'No phone'})`
+              : 'Not set'}
+          </Text>
+        </View>
+      </View>
+
       {/* Subscription Card */}
       <View style={styles.planCard}>
         <View style={styles.planHeaderRow}>
@@ -250,7 +358,7 @@ export default function PatientProfileScreen({ navigation }: any) {
 
         <TouchableOpacity
           style={styles.managePlanBtn}
-          onPress={() => navigation.navigate('Plan & MoMo')}
+          onPress={() => navigation.navigate('SubscriptionPaywall')}
         >
           <MaterialIcons name="account-balance-wallet" size={16} color="#38BDF8" />
           <Text style={styles.managePlanBtnText}>Manage Plan & Mobile Money</Text>
@@ -320,6 +428,122 @@ export default function PatientProfileScreen({ navigation }: any) {
                   <ActivityIndicator color={COLORS.white} />
                 ) : (
                   <Text style={styles.saveBtnText}>Save Changes</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Clinical Health Profile Modal */}
+      <Modal visible={medModalVisible} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Update Medical Profile</Text>
+              <TouchableOpacity onPress={() => setMedModalVisible(false)}>
+                <MaterialIcons name="close" size={22} color={COLORS.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ maxHeight: 440 }} showsVerticalScrollIndicator={false}>
+              <Text style={styles.inputLabel}>Blood Group</Text>
+              <View style={styles.bloodRow}>
+                {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bg) => (
+                  <TouchableOpacity
+                    key={bg}
+                    style={[styles.bloodChip, bloodGroup === bg && styles.bloodChipActive]}
+                    onPress={() => setBloodGroup(bg)}
+                  >
+                    <Text
+                      style={[styles.bloodChipText, bloodGroup === bg && styles.bloodChipTextActive]}
+                    >
+                      {bg}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.inputLabel}>Gender</Text>
+              <View style={styles.bloodRow}>
+                {['Female', 'Male', 'Other'].map((g) => (
+                  <TouchableOpacity
+                    key={g}
+                    style={[styles.bloodChip, gender === g && styles.bloodChipActive]}
+                    onPress={() => setGender(g)}
+                  >
+                    <Text style={[styles.bloodChipText, gender === g && styles.bloodChipTextActive]}>
+                      {g}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.inputLabel}>Date of Birth</Text>
+              <TextInput
+                style={styles.input}
+                value={dateOfBirth}
+                onChangeText={setDateOfBirth}
+                placeholder="e.g. 1994-06-15"
+                placeholderTextColor={COLORS.textSubtle}
+              />
+
+              <Text style={styles.inputLabel}>Known Allergies</Text>
+              <TextInput
+                style={styles.input}
+                value={allergies}
+                onChangeText={setAllergies}
+                placeholder="e.g. Penicillin, Peanuts, None"
+                placeholderTextColor={COLORS.textSubtle}
+              />
+
+              <Text style={styles.inputLabel}>Chronic Conditions</Text>
+              <TextInput
+                style={styles.input}
+                value={chronicConditions}
+                onChangeText={setChronicConditions}
+                placeholder="e.g. Asthma, Hypertension, Sickle Cell"
+                placeholderTextColor={COLORS.textSubtle}
+              />
+
+              <Text style={styles.inputLabel}>Emergency Contact Name</Text>
+              <TextInput
+                style={styles.input}
+                value={emergencyContactName}
+                onChangeText={setEmergencyContactName}
+                placeholder="e.g. Ama Asante (Spouse)"
+                placeholderTextColor={COLORS.textSubtle}
+              />
+
+              <Text style={styles.inputLabel}>Emergency Contact Phone</Text>
+              <TextInput
+                style={styles.input}
+                value={emergencyContactPhone}
+                onChangeText={setEmergencyContactPhone}
+                keyboardType="phone-pad"
+                placeholder="+233 24 000 0000"
+                placeholderTextColor={COLORS.textSubtle}
+              />
+            </ScrollView>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setMedModalVisible(false)}
+                disabled={isSavingMed}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.saveBtn}
+                onPress={handleSaveMedicalProfile}
+                disabled={isSavingMed}
+              >
+                {isSavingMed ? (
+                  <ActivityIndicator color={COLORS.white} />
+                ) : (
+                  <Text style={styles.saveBtnText}>Save Health Info</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -586,6 +810,111 @@ const styles = StyleSheet.create({
   saveBtnText: {
     fontSize: 13,
     fontFamily: FONTS.bold,
+    color: COLORS.white,
+  },
+  healthCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: 12,
+    ...SHADOWS.card,
+  },
+  healthHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  healthTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  healthCardTitle: {
+    fontSize: 15,
+    fontFamily: FONTS.bold,
+    color: COLORS.text,
+  },
+  healthEditPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.primarySoft,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+  },
+  healthEditText: {
+    fontSize: 11,
+    fontFamily: FONTS.bold,
+    color: COLORS.primaryDark,
+  },
+  healthGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  healthChip: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+    borderRadius: RADIUS.md,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  healthChipLabel: {
+    fontSize: 10,
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textSubtle,
+    textTransform: 'uppercase',
+  },
+  healthChipVal: {
+    fontSize: 13,
+    fontFamily: FONTS.bold,
+    color: COLORS.text,
+    marginTop: 2,
+  },
+  healthDetailBlock: {
+    backgroundColor: COLORS.bg,
+    borderRadius: RADIUS.md,
+    padding: 10,
+  },
+  healthDetailLabel: {
+    fontSize: 10,
+    fontFamily: FONTS.bold,
+    color: COLORS.textSubtle,
+    textTransform: 'uppercase',
+  },
+  healthDetailText: {
+    fontSize: 12,
+    fontFamily: FONTS.medium,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  bloodRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 8,
+  },
+  bloodChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+  },
+  bloodChipActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  bloodChipText: {
+    fontSize: 12,
+    fontFamily: FONTS.bold,
+    color: COLORS.textSecondary,
+  },
+  bloodChipTextActive: {
     color: COLORS.white,
   },
 });

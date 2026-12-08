@@ -1,4 +1,10 @@
-import { PrismaClient, UserRole, DoctorStatus, SubscriptionStatus } from '@prisma/client';
+import {
+  PrismaClient,
+  UserRole,
+  DoctorStatus,
+  SubscriptionStatus,
+  PaymentStatus,
+} from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
@@ -376,6 +382,70 @@ async function main() {
     },
   });
   console.log(`Test Patient ready: ${patient.email}`);
+
+  // 6. Seed Sample Hubtel MoMo Transactions, Announcement & Audit Log (if empty)
+  const existingTxCount = await prisma.paymentTransaction.count();
+  if (existingTxCount === 0) {
+    await prisma.paymentTransaction.createMany({
+      data: [
+        {
+          patientId: patient.id,
+          transactionRef: 'TD_SUB_SEED_MTN_001',
+          hubtelTransactionId: 'HUB-GH-8841201',
+          amount: 10.0,
+          channel: 'mtn-gh',
+          status: PaymentStatus.SUCCESS,
+          createdAt: new Date(Date.now() - 45 * 24 * 60 * 60 * 1000),
+        },
+        {
+          patientId: patient.id,
+          transactionRef: 'TD_SUB_SEED_VOD_002',
+          hubtelTransactionId: 'HUB-GH-8893412',
+          amount: 10.0,
+          channel: 'vodafone-gh',
+          status: PaymentStatus.SUCCESS,
+          createdAt: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000),
+        },
+        {
+          patientId: patient.id,
+          transactionRef: 'TD_SUB_SEED_AT_003',
+          amount: 10.0,
+          channel: 'tigo-gh',
+          status: PaymentStatus.PENDING,
+          createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
+        },
+      ],
+    });
+    console.log('Seeded 3 sample Hubtel MoMo transactions.');
+  }
+
+  const existingAnnouncements = await prisma.announcement.count();
+  if (existingAnnouncements === 0) {
+    await prisma.announcement.create({
+      data: {
+        title: 'Welcome to TeleDoc Ghana 24/7 Care',
+        message:
+          'All new patient accounts receive a complimentary 90-day trial with unlimited access to MDC-verified specialists across Ghana.',
+        audience: 'ALL',
+        priority: 'INFO',
+        createdById: admin.id,
+      },
+    });
+  }
+
+  const existingLogs = await prisma.auditLog.count();
+  if (existingLogs === 0) {
+    await prisma.auditLog.create({
+      data: {
+        actorId: admin.id,
+        action: 'APPROVE_DOCTOR',
+        targetType: 'DOCTOR',
+        targetId: approvedDoctorUser.id,
+        targetLabel: approvedDoctorUser.fullName,
+        details: 'Verified MDC-GH-2018-9844 and approved clinical workspace access.',
+      },
+    });
+  }
 
   console.log('Database seeding completed successfully!');
 }

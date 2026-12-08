@@ -171,10 +171,17 @@ router.get('/my', authenticateToken, async (req: Request, res: Response) => {
             phoneNumber: true,
             avatarUrl: true,
             doctorProfile: {
-              select: { specialty: true },
+              select: {
+                id: true,
+                specialty: true,
+                licenseNumber: true,
+                yearsOfExperience: true,
+                consultationFee: true,
+              },
             },
           },
         },
+        review: true,
         consultation: {
           select: {
             id: true,
@@ -281,6 +288,182 @@ router.get('/:id', authenticateToken, async (req: Request, res: Response) => {
     });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Failed to fetch appointment.' });
+  }
+});
+
+/**
+ * Patient: List All Doctor Chat Threads (Messages Inbox with Unread Badges)
+ */
+router.get('/my/chats', authenticateToken, async (req: Request, res: Response) => {
+  try {
+    const patientId = req.user!.id;
+
+    const appointments = await prisma.appointment.findMany({
+      where: { patientId },
+      include: {
+        doctor: {
+          select: {
+            id: true,
+            fullName: true,
+            phoneNumber: true,
+            avatarUrl: true,
+            doctorProfile: { select: { specialty: true } },
+          },
+        },
+        chatMessages: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          include: {
+            sender: { select: { id: true, fullName: true, role: true } },
+          },
+        },
+        _count: {
+          select: { chatMessages: true },
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    const unreadGroups = await prisma.chatMessage.groupBy({
+      by: ['appointmentId'],
+      where: {
+        appointment: { patientId },
+        senderId: { not: patientId },
+        readAt: null,
+      },
+      _count: { id: true },
+    });
+
+    const unreadMap = new Map<string, number>();
+    unreadGroups.forEach((g) => unreadMap.set(g.appointmentId, g._count.id));
+
+    const seenDoctors = new Set<string>();
+    const threads = [];
+    for (const appt of appointments) {
+      if (seenDoctors.has(appt.doctorId)) continue;
+      seenDoctors.add(appt.doctorId);
+      threads.push({
+        appointmentId: appt.id,
+        channelId: appt.meetingChannelId,
+        status: appt.status,
+        scheduledStart: appt.scheduledStart,
+        doctor: appt.doctor,
+        lastMessage: appt.chatMessages[0] || null,
+        messageCount: appt._count.chatMessages,
+        unreadCount: unreadMap.get(appt.id) || 0,
+      });
+    }
+
+    threads.sort((a, b) => {
+      const timeA = a.lastMessage
+        ? new Date(a.lastMessage.createdAt).getTime()
+        : new Date(a.scheduledStart).getTime();
+      const timeB = b.lastMessage
+        ? new Date(b.lastMessage.createdAt).getTime()
+        : new Date(b.scheduledStart).getTime();
+      return timeB - timeA;
+    });
+
+    const totalUnread = threads.reduce((sum, t) => sum + t.unreadCount, 0);
+
+    res.json({
+      success: true,
+      count: threads.length,
+      totalUnread,
+      threads,
+    });
+  } catch (error) {
+    console.error('[Patient Chats Error]', error);
+    res.status(500).json({ success: false, message: 'Failed to load messages.' });
+  }
+});
+
+/**
+ * Reschedule Appointment (Checks Doctor & Patient Conflicts)
+ */
+router.patch('/:id/reschedule', authenticateToken, async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const { scheduledStart: startStr, scheduledEnd: endStr } = req.body;
+
+    if (!startStr || !endStr || isNaN(Date.parse(startStr)) || isNaN(Date.parse(endStr))) {
+      res.status(400).json({ success: false, message: 'Valid new scheduledStart and scheduledEnd are required.' });
+      return;
+    }
+
+    const appointment = await prisma.appointment.findUnique({ where: { id } });
+    if (!appointment) {
+      res.status(404).json({ success: false, message: 'Appointment not found.' });
+      return;
+    }
+
+    if (appointment.patientId !== req.user!.id && appointment.doctorId !== req.user!.id) {
+      res.status(403).json({ success: false, message: 'Unauthorized to reschedule this appointment.' });
+      return;
+    }
+
+    const scheduledStart = new Date(startStr);
+    const scheduledEnd = new Date(endStr);
+
+    if (scheduledStart >= scheduledEnd || scheduledStart < new Date()) {
+      res.status(400).json({ success: false, message: 'Please choose a valid future time slot.' });
+      return;
+    }
+
+    const [doctorConflict, patientConflict] = await Promise.all([
+      prisma.appointment.findFirst({
+        where: {
+          id: { not: id },
+          doctorId: appointment.doctorId,
+          status: { in: [AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED, AppointmentStatus.IN_PROGRESS] },
+          scheduledStart: { lt: scheduledEnd },
+          scheduledEnd: { gt: scheduledStart },
+        },
+      }),
+      prisma.appointment.findFirst({
+        where: {
+          id: { not: id },
+          patientId: appointment.patientId,
+          status: { in: [AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED, AppointmentStatus.IN_PROGRESS] },
+          scheduledStart: { lt: scheduledEnd },
+          scheduledEnd: { gt: scheduledStart },
+        },
+      }),
+    ]);
+
+    if (doctorConflict) {
+      res.status(409).json({
+        success: false,
+        message: 'That time slot was just booked by another patient. Please select the next open slot.',
+      });
+      return;
+    }
+
+    if (patientConflict) {
+      res.status(409).json({
+        success: false,
+        message: 'You already have another appointment scheduled at that exact time.',
+      });
+      return;
+    }
+
+    const updated = await prisma.appointment.update({
+      where: { id },
+      data: {
+        scheduledStart,
+        scheduledEnd,
+        status: AppointmentStatus.CONFIRMED,
+      },
+    });
+
+    res.json({
+      success: true,
+      message: 'Appointment rescheduled successfully.',
+      appointment: updated,
+    });
+  } catch (error) {
+    console.error('[Reschedule Appointment Error]', error);
+    res.status(500).json({ success: false, message: 'Failed to reschedule appointment.' });
   }
 });
 

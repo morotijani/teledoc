@@ -21,10 +21,21 @@ export default function SubscriptionPaywallScreen() {
   const [phone, setPhone] = useState(user?.phoneNumber || '');
   const [selectedChannel, setSelectedChannel] = useState<'mtn-gh' | 'vodafone-gh' | 'tigo-gh' | 'card'>('mtn-gh');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [transactions, setTransactions] = useState<any[]>([]);
 
   useEffect(() => {
     fetchStatus();
+    fetchTransactions();
   }, []);
+
+  const fetchTransactions = async () => {
+    try {
+      const res = await apiClient.get('/billing/transactions');
+      setTransactions(res.data.transactions || []);
+    } catch {
+      // Ignore
+    }
+  };
 
   const fetchStatus = async () => {
     try {
@@ -233,6 +244,57 @@ export default function SubscriptionPaywallScreen() {
           </Text>
         </View>
       </View>
+
+      {/* MoMo Payment History & Receipts */}
+      <View style={styles.card}>
+        <View style={styles.receiptHeaderRow}>
+          <MaterialIcons name="receipt-long" size={18} color={COLORS.primary} />
+          <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>MoMo Payment Receipts</Text>
+        </View>
+
+        {transactions.length === 0 ? (
+          <Text style={styles.emptyReceipts}>No MoMo payments recorded yet.</Text>
+        ) : (
+          <View style={styles.receiptList}>
+            {transactions.map((tx) => (
+              <View key={tx.id} style={styles.receiptItem}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.receiptAmount}>GHS {Number(tx.amount).toFixed(2)}</Text>
+                  <Text style={styles.receiptMeta}>
+                    {(tx.channel || 'MoMo').toUpperCase()} · {new Date(tx.createdAt).toLocaleDateString()}
+                  </Text>
+                  <Text style={styles.receiptRef} numberOfLines={1}>
+                    Ref: {tx.transactionRef}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.txStatusPill,
+                    tx.status === 'SUCCESS'
+                      ? { backgroundColor: COLORS.successSoft }
+                      : tx.status === 'PENDING'
+                      ? { backgroundColor: COLORS.warningSoft }
+                      : { backgroundColor: COLORS.dangerSoft },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.txStatusText,
+                      tx.status === 'SUCCESS'
+                        ? { color: COLORS.success }
+                        : tx.status === 'PENDING'
+                        ? { color: COLORS.warning }
+                        : { color: COLORS.danger },
+                    ]}
+                  >
+                    {tx.status}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
     </ScrollView>
   );
 }
@@ -426,5 +488,56 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: FONTS.regular,
     color: COLORS.textSubtle,
+  },
+  receiptHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  emptyReceipts: {
+    fontSize: 12,
+    fontFamily: FONTS.regular,
+    color: COLORS.textMuted,
+  },
+  receiptList: {
+    gap: 10,
+  },
+  receiptItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    padding: 12,
+  },
+  receiptAmount: {
+    fontSize: 14,
+    fontFamily: FONTS.bold,
+    color: COLORS.text,
+  },
+  receiptMeta: {
+    fontSize: 11,
+    fontFamily: FONTS.medium,
+    color: COLORS.textSecondary,
+    marginTop: 1,
+  },
+  receiptRef: {
+    fontSize: 10,
+    fontFamily: FONTS.regular,
+    color: COLORS.textSubtle,
+    marginTop: 2,
+  },
+  txStatusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+  },
+  txStatusText: {
+    fontSize: 10,
+    fontFamily: FONTS.bold,
   },
 });

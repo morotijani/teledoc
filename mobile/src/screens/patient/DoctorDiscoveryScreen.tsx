@@ -29,6 +29,7 @@ export default function DoctorDiscoveryScreen({ navigation }: any) {
   ]);
   const [search, setSearch] = useState('');
   const [selectedSpecialty, setSelectedSpecialty] = useState('');
+  const [sortByTopRated, setSortByTopRated] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -38,7 +39,7 @@ export default function DoctorDiscoveryScreen({ navigation }: any) {
 
   useEffect(() => {
     fetchDoctors();
-  }, [selectedSpecialty]);
+  }, [selectedSpecialty, sortByTopRated]);
 
   const fetchSpecialties = async () => {
     try {
@@ -58,6 +59,7 @@ export default function DoctorDiscoveryScreen({ navigation }: any) {
       const params: any = {};
       if (search.trim()) params.search = search.trim();
       if (selectedSpecialty && selectedSpecialty !== 'All') params.specialty = selectedSpecialty;
+      if (sortByTopRated) params.sort = 'top_rated';
 
       const res = await apiClient.get('/doctors', { params });
       setDoctors(res.data.doctors || []);
@@ -94,7 +96,11 @@ export default function DoctorDiscoveryScreen({ navigation }: any) {
           <View style={styles.metaInline}>
             <MaterialIcons name="work-outline" size={13} color={COLORS.textSubtle} />
             <Text style={styles.experienceText}>
-              {item.yearsOfExperience} yrs clinical experience
+              {item.yearsOfExperience} yrs exp
+            </Text>
+            <MaterialIcons name="star" size={13} color="#F59E0B" style={{ marginLeft: 8 }} />
+            <Text style={styles.ratingText}>
+              {item.reviewCount > 0 ? `${item.averageRating} (${item.reviewCount})` : 'New'}
             </Text>
           </View>
         </View>
@@ -142,7 +148,7 @@ export default function DoctorDiscoveryScreen({ navigation }: any) {
             <View style={styles.headerActions}>
               <TouchableOpacity
                 style={styles.trialPill}
-                onPress={() => navigation.getParent()?.navigate('Plan & MoMo')}
+                onPress={() => navigation.navigate('SubscriptionPaywall')}
               >
                 <MaterialIcons name="workspace-premium" size={14} color={COLORS.primaryDark} />
                 <Text style={styles.trialPillText}>
@@ -185,13 +191,29 @@ export default function DoctorDiscoveryScreen({ navigation }: any) {
           </View>
         </View>
 
-        {/* Specialty Filter Pills */}
+        {/* Specialty Filter Pills + Top Rated Toggle */}
         <View style={styles.specialtyContainer}>
           <FlatList
             horizontal
             showsHorizontalScrollIndicator={false}
             data={specialties}
             keyExtractor={(item) => item}
+            ListHeaderComponent={
+              <TouchableOpacity
+                style={[styles.topRatedPill, sortByTopRated && styles.topRatedPillActive]}
+                onPress={() => setSortByTopRated(!sortByTopRated)}
+                activeOpacity={0.8}
+              >
+                <MaterialIcons
+                  name="star"
+                  size={13}
+                  color={sortByTopRated ? COLORS.white : '#D97706'}
+                />
+                <Text style={[styles.specialtyText, sortByTopRated && styles.specialtyTextActive]}>
+                  Top Rated
+                </Text>
+              </TouchableOpacity>
+            }
             renderItem={({ item }) => {
               const isSelected = (selectedSpecialty === '' && item === 'All') || selectedSpecialty === item;
               return (
@@ -442,6 +464,27 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: FONTS.regular,
     color: COLORS.textMuted,
+  },
+  ratingText: {
+    fontSize: 12,
+    fontFamily: FONTS.bold,
+    color: COLORS.textSecondary,
+  },
+  topRatedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.warningSoft,
+    borderWidth: 1,
+    borderColor: COLORS.warningBorder,
+    marginRight: 8,
+  },
+  topRatedPillActive: {
+    backgroundColor: '#D97706',
+    borderColor: '#D97706',
   },
   doctorBio: {
     fontSize: 12,

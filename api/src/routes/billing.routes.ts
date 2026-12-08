@@ -279,4 +279,28 @@ router.get('/verify-transaction/:clientReference', authenticateToken, async (req
   }
 });
 
+/**
+ * Get Logged-In Patient's Hubtel MoMo Payment History & Receipts
+ */
+router.get('/transactions', authenticateToken, async (req: Request, res: Response) => {
+  try {
+    const transactions = await prisma.paymentTransaction.findMany({
+      where: { patientId: req.user!.id },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+
+    res.json({
+      success: true,
+      count: transactions.length,
+      transactions: transactions.map((t) => ({
+        ...t,
+        amount: Number(t.amount),
+      })),
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to load payment history.' });
+  }
+});
+
 export default router;

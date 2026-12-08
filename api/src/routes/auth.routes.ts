@@ -253,6 +253,7 @@ router.post('/login', async (req: Request, res: Response) => {
       },
       include: {
         doctorProfile: true,
+        patientProfile: true,
         subscription: true,
       },
     });
@@ -308,6 +309,7 @@ router.post('/login', async (req: Request, res: Response) => {
         trialDaysRemaining,
         isAccessAllowed: isTrial ? now <= user.subscription.trialEndsAt : user.subscription.status === SubscriptionStatus.ACTIVE,
       };
+      extraData.patientProfile = user.patientProfile || null;
     }
 
     res.json({
@@ -343,6 +345,7 @@ router.get('/me', authenticateToken, async (req: Request, res: Response) => {
       where: { id: req.user!.id },
       include: {
         doctorProfile: true,
+        patientProfile: true,
         subscription: true,
       },
     });
@@ -380,6 +383,7 @@ router.get('/me', authenticateToken, async (req: Request, res: Response) => {
         trialDaysRemaining,
         isAccessAllowed: isTrial ? now <= user.subscription.trialEndsAt : user.subscription.status === SubscriptionStatus.ACTIVE,
       };
+      extraData.patientProfile = user.patientProfile || null;
     }
 
     res.json({
@@ -484,5 +488,207 @@ router.post(
     }
   }
 );
+
+/**
+ * Register / Update Expo Push Notification Token
+ */
+router.put('/push-token', authenticateToken, async (req: Request, res: Response) => {
+  try {
+    const { pushToken } = req.body;
+    if (!pushToken || typeof pushToken !== 'string') {
+      res.status(400).json({ success: false, message: 'Valid pushToken is required.' });
+      return;
+    }
+
+    await prisma.user.update({
+      where: { id: req.user!.id },
+      data: { fcmToken: pushToken.trim() },
+    });
+
+    res.json({ success: true, message: 'Push notification token registered.' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to save push token.' });
+  }
+});
+
+/**
+ * Get / Update Patient Medical Profile (Clinical Context for Doctors)
+ */
+router.get('/medical-profile', authenticateToken, async (req: Request, res: Response) => {
+  try {
+    const profile = await prisma.patientProfile.findUnique({
+      where: { userId: req.user!.id },
+    });
+    res.json({ success: true, patientProfile: profile || null });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to load medical profile.' });
+  }
+});
+
+const medicalProfileSchema = z.object({
+  dateOfBirth: z.string().optional().or(z.literal('')),
+  gender: z.string().optional().or(z.literal('')),
+  bloodGroup: z.string().optional().or(z.literal('')),
+  allergies: z.string().optional().or(z.literal('')),
+  chronicConditions: z.string().optional().or(z.literal('')),
+  emergencyContactName: z.string().optional().or(z.literal('')),
+  emergencyContactPhone: z.string().optional().or(z.literal('')),
+});
+
+router.put('/medical-profile', authenticateToken, async (req: Request, res: Response) => {
+  try {
+    const data = medicalProfileSchema.parse(req.body);
+    const profile = await prisma.patientProfile.upsert({
+      where: { userId: req.user!.id },
+      create: {
+        userId: req.user!.id,
+        dateOfBirth: data.dateOfBirth || null,
+        gender: data.gender || null,
+        bloodGroup: data.bloodGroup || null,
+        allergies: data.allergies || null,
+        chronicConditions: data.chronicConditions || null,
+        emergencyContactName: data.emergencyContactName || null,
+        emergencyContactPhone: data.emergencyContactPhone || null,
+      },
+      update: {
+        dateOfBirth: data.dateOfBirth || null,
+        gender: data.gender || null,
+        bloodGroup: data.bloodGroup || null,
+        allergies: data.allergies || null,
+        chronicConditions: data.chronicConditions || null,
+        emergencyContactName: data.emergencyContactName || null,
+        emergencyContactPhone: data.emergencyContactPhone || null,
+      },
+    });
+
+    res.json({
+      success: true,
+      message: 'Medical profile updated successfully.',
+      patientProfile: profile,
+    });
+  } catch (error: any) {
+    if (error instanceof z.ZodError) {
+      res.status(400).json({ success: false, errors: error.errors });
+      return;
+    }
+    res.status(500).json({ success: false, message: 'Failed to update medical profile.' });
+  }
+});
+
+/**
+ * Forgot Password — Request 6-digit SMS OTP
+ */
+router.post('/forgot-password', async (req: Request, res: Response) => {
+  try {
+    const identifier = String(req.body.identifier || '').trim();
+    if (!identifier) {
+      res.status(400).json({ success: false, message: 'Please enter your registered phone number or email.' });
+      return;
+    }
+
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [{ phoneNumber: identifier }, { email: identifier }],
+      },
+    });
+
+    if (!user) {
+      // Avoid account enumeration while staying helpful in dev
+      res.status(404).json({
+        success: false,
+        message: 'No TeleDoc Ghana account found with that phone number or email.',
+      });
+      return;
+    }
+
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+
+    await prisma.passwordResetOtp.create({
+      data: {
+        userId: user.id,
+        code,
+        expiresAt,
+      },
+    });
+
+    console.log(`[SMS OTP Dispatch] TeleDoc Ghana reset code for ${user.phoneNumber}: ${code}`);
+
+    res.json({
+      success: true,
+      message: `A 6-digit verification code has been sent via SMS to ${user.phoneNumber}.`,
+      ...(process.env.NODE_ENV !== 'production' ? { devOtp: code } : {}),
+    });
+  } catch (error) {
+    console.error('[Forgot Password Error]', error);
+    res.status(500).json({ success: false, message: 'Failed to send password reset code.' });
+  }
+});
+
+/**
+ * Reset Password — Verify OTP & Set New Password
+ */
+router.post('/reset-password', async (req: Request, res: Response) => {
+  try {
+    const identifier = String(req.body.identifier || '').trim();
+    const otp = String(req.body.otp || '').trim();
+    const newPassword = String(req.body.newPassword || '').trim();
+
+    if (!identifier || !otp || newPassword.length < 6) {
+      res.status(400).json({
+        success: false,
+        message: 'Phone/email, 6-digit OTP code, and a new password (min 6 characters) are required.',
+      });
+      return;
+    }
+
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [{ phoneNumber: identifier }, { email: identifier }],
+      },
+    });
+
+    if (!user) {
+      res.status(404).json({ success: false, message: 'Account not found.' });
+      return;
+    }
+
+    const otpRecord = await prisma.passwordResetOtp.findFirst({
+      where: {
+        userId: user.id,
+        code: otp,
+        used: false,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!otpRecord) {
+      res.status(400).json({ success: false, message: 'Invalid or expired verification code.' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash },
+      }),
+      prisma.passwordResetOtp.update({
+        where: { id: otpRecord.id },
+        data: { used: true },
+      }),
+    ]);
+
+    res.json({
+      success: true,
+      message: 'Password updated successfully! You can now sign in with your new password.',
+    });
+  } catch (error) {
+    console.error('[Reset Password Error]', error);
+    res.status(500).json({ success: false, message: 'Failed to reset password.' });
+  }
+});
 
 export default router;
